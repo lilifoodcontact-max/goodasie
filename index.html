@@ -3977,49 +3977,77 @@
     }catch(e){
       alert('Erreur pendant l’enregistrement : '+e.message+'\nVérifie le stock et les Achats avant de réessayer, une partie a pu être enregistrée.');
     }
-  }boot();/* ===== Fournisseurs : reconnaissance par mot + alias mémorisés ===== */
-  function supplierWords(s){ return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/[^a-z0-9]+/).filter(Boolean); }
+  }boot()/* ===== Fournisseurs : reconnaissance + mémoire des noms ===== */
+var SUP_STOP=['sas','sarl','sa','eurl','sasu','sci','ste','societe','ets','france','fr','groupe','group','de','du','la','le','les','des','et'];
+function supWords(s){ return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/[^a-z0-9]+/).filter(function(w){ return w && SUP_STOP.indexOf(w)<0; }); }
+function supAliasKey(s){ return supWords(s).join(' ') || normalizeName(s); }
+function sameWords(a,b){
+  if(!a.length||!b.length) return false;
+  var sub=function(x,y){ return x.every(function(w){ return y.indexOf(w)>=0; }); };
+  return (sub(a,b)||sub(b,a)) && a.some(function(w){ return b.indexOf(w)>=0 && w.length>=2; });
+}
 
-  function findMatchingSupplier(name){
-    const n = normalizeName(name);
-    if(!n) return null;
-    const sups = state.settings.suppliers;
-    const al = state.settings.supplierAliases || {};
-    if(al[n]){ const a = sups.find(s=>s.id===al[n]); if(a) return a; }
-    let found = sups.find(s=>normalizeName(s.name)===n);
-    if(found) return found;
-    const ws = supplierWords(name);
-    found = sups.find(s=>{ const sn = normalizeName(s.name); return sn && ws.indexOf(sn)>=0; });
-    if(found) return found;
-    found = sups.find(s=>{ const sn = normalizeName(s.name); return sn.length>=3 && (n.includes(sn) || sn.includes(n)); });
-    return found || null;
+function findMatchingSupplier(name){
+  var n=normalizeName(name); if(!n) return null;
+  var S=state.settings, sups=S.suppliers, al=S.supplierAliases||{};
+  var byId=function(id){ return sups.find(function(s){ return s.id===id; })||null; };
+  var k=supAliasKey(name), a;
+  if((a=al[k]) && byId(a)) return byId(a);
+  if((a=al[n]) && byId(a)) return byId(a);
+  var w=supWords(name), f;
+  f=sups.find(function(s){ return normalizeName(s.name)===n || supAliasKey(s.name)===k; }); if(f) return f;
+  f=sups.find(function(s){ return sameWords(supWords(s.name), w); }); if(f) return f;
+  var keys=Object.keys(al);
+  for(var i=0;i<keys.length;i++){ if(sameWords(keys[i].split(' '), w) && byId(al[keys[i]])) return byId(al[keys[i]]); }
+  f=sups.find(function(s){ var sn=normalizeName(s.name); return sn.length>=3 && n.length>=3 && (n.indexOf(sn)>=0 || sn.indexOf(n)>=0); });
+  return f||null;
+}
+
+function rememberAlias(name, sup){
+  if(!name||!sup) return;
+  var k=supAliasKey(name); if(!k) return;
+  var S=state.settings; S.supplierAliases=S.supplierAliases||{};
+  S.supplierAliases[k]=sup.id;
+}
+
+/* Si le nom n'est pas lu : on retrouve le fournisseur grâce aux produits déjà vus sur ses factures */
+function supplierFromLines(lines){
+  if(!lines||!lines.length) return null;
+  var map=state.settings.invoiceMap||{}, best=null, bestN=0;
+  state.settings.suppliers.forEach(function(s){
+    var c=0;
+    lines.forEach(function(l){ if(map[s.id+'|'+normalizeName(l.name)]) c++; });
+    if(c>bestN){ bestN=c; best=s; }
+  });
+  return (best && bestN*2>=lines.length) ? best : null;
+}
+
+async function resolveSupplierFromName(supplierName, errorMessage){
+  var lines=window.__lastInvLines; window.__lastInvLines=null;
+  var sup = supplierName ? findMatchingSupplier(supplierName) : null;
+  if(!sup){
+    sup = supplierFromLines(lines);
+    if(sup && supplierName){ rememberAlias(supplierName, sup); await saveSettings(); }
   }
-
-  async function resolveSupplierFromName(supplierName, errorMessage){
-    let sup = supplierName ? findMatchingSupplier(supplierName) : null;
-    if(sup) return sup;
-    const choice = await showNewSupplierSheet(supplierName, errorMessage);
-    if(!choice) return null;
-    if(choice.action==='create'){
-      sup = { id: uid('s'), name: choice.name };
-      const km = await showKmPromptSheet(choice.name);
-      if(km) sup.km = km;
-      state.settings.suppliers.push(sup);
-      await saveSettings();
-      return sup;
-    }
-    const supOptions = state.settings.suppliers.map(s=>({label:s.name, value:s.id}));
-    const pickedId = await showPickerSheet('Choisir le fournisseur', supOptions);
-    if(!pickedId) return null;
-    sup = state.settings.suppliers.find(s=>s.id===pickedId) || null;
-    const key = normalizeName(supplierName);
-    if(sup && key){
-      state.settings.supplierAliases = state.settings.supplierAliases || {};
-      state.settings.supplierAliases[key] = sup.id;
-      await saveSettings();
-    }
+  if(sup) return sup;
+  var choice = await showNewSupplierSheet(supplierName, errorMessage);
+  if(!choice) return null;
+  if(choice.action==='create'){
+    sup = { id: uid('s'), name: choice.name };
+    var km = await showKmPromptSheet(choice.name);
+    if(km) sup.km = km;
+    state.settings.suppliers.push(sup);
+    rememberAlias(choice.name, sup); rememberAlias(supplierName, sup);
+    await saveSettings();
     return sup;
   }
+  var supOptions = state.settings.suppliers.map(function(s){ return {label:s.name, value:s.id}; });
+  var pickedId = await showPickerSheet('Choisir le fournisseur', supOptions);
+  if(!pickedId) return null;
+  sup = state.settings.suppliers.find(function(s){ return s.id===pickedId; }) || null;
+  if(sup){ rememberAlias(supplierName, sup); await saveSettings(); }
+  return sup;
+}
 })();</script>
 <script>
 /* =====================================================================
