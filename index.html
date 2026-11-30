@@ -4480,7 +4480,26 @@ window.confirmInvoiceVat=async function(photo,amount){
 };
 })();
 </script><script>
-
+/* ===== Scan facture : TVA lue en même temps que les lignes + mémoire des lignes ===== */
+(function(){
+  var orig = window.fetch, pend = null;
+  window.fetch = function(u, o){
+    var url = String(u);
+    if(url.indexOf('/api/recognize-invoice-lines') >= 0 && o && o.body){
+      window.__lastInvLines = null;
+      var vatP = orig.call(window, '/api/recognize-invoice-vat', o);
+      vatP.catch(function(){});
+      pend = { body: o.body, p: vatP };
+      return orig.apply(this, arguments).then(function(r){
+        return r.clone().json().then(function(d){ window.__lastInvLines = (d && d.lines) || null; return r; }, function(){ return r; });
+      });
+    }
+    if(url.indexOf('/api/recognize-invoice-vat') >= 0 && o && pend && pend.body === o.body){
+      var p = pend.p; pend = null; return p;
+    }
+    return orig.apply(this, arguments);
+  };
+})();
 </script>
 </body>
 </html>
