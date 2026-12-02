@@ -4500,6 +4500,31 @@ window.confirmInvoiceVat=async function(photo,amount){
     return orig.apply(this, arguments);
   };
 })();
+</script><script>
+/* Impression Ticket / Facture isolée du reste de la page */
+(function(){
+  var nativePrint = window.print.bind(window);
+  window.print = function(){
+    var area = document.getElementById('printArea');
+    var html = area ? area.innerHTML : '';
+    if(!html || !/Ticket Caisse|FACTURE/.test(html)){ return nativePrint(); }
+    var isTicket = /Ticket Caisse/.test(html);
+    var f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(f);
+    var d = f.contentWindow.document;
+    d.open();
+    d.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + (isTicket ? 'Ticket' : 'Facture') +
+      '</title><style>@page{' + (isTicket ? 'margin:6mm' : 'size:A4 portrait;margin:12mm') +
+      '}html,body{margin:0;background:#fff}</style></head><body>' + html + '</body></html>');
+    d.close();
+    setTimeout(function(){
+      try{ f.contentWindow.focus(); f.contentWindow.print(); }
+      catch(e){ alert('Impression impossible : ' + e.message); }
+      setTimeout(function(){ if(f.parentNode) f.parentNode.removeChild(f); }, 60000);
+    }, 300);
+  };
+})();
 </script>
 </body>
 </html>
