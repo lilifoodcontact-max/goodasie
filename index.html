@@ -4501,14 +4501,25 @@ window.confirmInvoiceVat=async function(photo,amount){
   };
 })();
 </script><script>
-/* Impression Ticket / Facture isolée du reste de la page */
+<script>
+/* Impression / envoi par e-mail du Ticket et de la Facture */
 (function(){
   var nativePrint = window.print.bind(window);
-  window.print = function(){
-    var area = document.getElementById('printArea');
-    var html = area ? area.innerHTML : '';
-    if(!html || !/Ticket Caisse|FACTURE/.test(html)){ return nativePrint(); }
-    var isTicket = /Ticket Caisse/.test(html);
+  var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+                 (window.matchMedia && matchMedia('(pointer:coarse)').matches);
+
+  function loadScript(src, test){
+    return new Promise(function(ok, ko){
+      if(test()){ ok(); return; }
+      var s = document.createElement('script');
+      s.src = src; s.onload = ok;
+      s.onerror = function(){ ko(new Error('Chargement impossible : ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* Impression sur ordinateur : iframe isolée (comme avant) */
+  function printIframe(html, isTicket){
     var f = document.createElement('iframe');
     f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
     document.body.appendChild(f);
@@ -4523,8 +4534,99 @@ window.confirmInvoiceVat=async function(photo,amount){
       catch(e){ alert('Impression impossible : ' + e.message); }
       setTimeout(function(){ if(f.parentNode) f.parentNode.removeChild(f); }, 60000);
     }, 300);
+  }
+
+  /* Création du PDF (html2canvas + jsPDF) */
+  async function makePdf(html, isTicket){
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', function(){ return !!window.html2canvas; });
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', function(){ return !!(window.jspdf && window.jspdf.jsPDF); });
+    var holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff;color:#000;' +
+      (isTicket ? 'width:300px;padding:10px;' : 'width:760px;padding:20px;');
+    holder.innerHTML = html;
+    document.body.appendChild(holder);
+    var canvas;
+    try{ canvas = await window.html2canvas(holder, { scale:2, backgroundColor:'#ffffff' }); }
+    finally{ document.body.removeChild(holder); }
+    var jsPDF = window.jspdf.jsPDF, img = canvas.toDataURL('image/jpeg', 0.92), pdf;
+    if(isTicket){
+      var tw = 80, th = canvas.height * tw / canvas.width;
+      pdf = new jsPDF({ unit:'mm', format:[tw, Math.max(th, 30)] });
+      pdf.addImage(img, 'JPEG', 0, 0, tw, th);
+    } else {
+      var w = 210, h = canvas.height * w / canvas.width, y = 0, rest = h - 297;
+      pdf = new jsPDF({ unit:'mm', format:'a4' });
+      pdf.addImage(img, 'JPEG', 0, 0, w, h);
+      while(rest > 0){ pdf.addPage(); y -= 297; pdf.addImage(img, 'JPEG', 0, y, w, h); rest -= 297; }
+    }
+    return pdf.output('blob');
+  }
+
+  function showDialog(html){
+    var isTicket = /Ticket Caisse/.test(html);
+    var m = isTicket ? /N° Ticket : (\d+)/.exec(html) : /N° (F-[\w-]+)/.exec(html);
+    var no = m ? m[1] : '';
+    var label = (isTicket ? 'Ticket de caisse' : 'Facture') + (no ? ' ' + no : '');
+    var fname = (isTicket ? 'ticket-' : 'facture-') + (no || new Date().toISOString().slice(0,10)) + '.pdf';
+
+    var pdfPromise = makePdf(html, isTicket);   /* préparé à l'avance : le partage mobile exige un clic « frais » */
+    pdfPromise.catch(function(){});
+
+    var back = document.createElement('div');
+    back.className = 'backdrop';
+    back.innerHTML = '<div class="sheet"><div class="sheet-head"><h2>' + label + '</h2><button class="icon-btn" data-x>✕</button></div>'
+      + '<button class="btn btn-primary" data-print style="margin-top:0;">🖨️ Imprimer</button>'
+      + '<div class="card" style="margin-top:14px;"><div class="field-row"><span class="field-label">E-mail du client</span>'
+      + '<input class="text-input" id="mailTo" type="email" inputmode="email" placeholder="(facultatif)" style="max-width:200px;"></div></div>'
+      + '<button class="btn btn-primary" data-mail style="margin-top:10px;background:var(--amber);">✉️ Envoyer par e-mail (PDF)</button>'
+      + '<div class="save-confirm" id="mailSay" style="margin-top:12px;height:auto;"></div></div>';
+    document.body.appendChild(back);
+
+    var say = function(t, err){ var el = back.querySelector('#mailSay'); if(el){ el.textContent = t; el.style.color = err ? 'var(--red)' : 'var(--teal)'; } };
+    var close = function(){ if(back.parentNode) back.parentNode.removeChild(back); };
+    back.querySelector('[data-x]').onclick = close;
+    back.addEventListener('click', function(e){ if(e.target === back) close(); });
+
+    back.querySelector('[data-print]').onclick = function(){
+      close();
+      setTimeout(function(){ if(isMobile) nativePrint(); else printIframe(html, isTicket); }, 80);
+    };
+
+    back.querySelector('[data-mail]').onclick = async function(){
+      var to = (back.querySelector('#mailTo').value || '').trim();
+      var subject = label + ' — LILI';
+      var blob;
+      try{ say('Création du PDF…'); blob = await pdfPromise; }
+      catch(e){ say('Erreur PDF : ' + e.message, true); return; }
+      var file = new File([blob], fname, { type:'application/pdf' });
+
+      if(isMobile && navigator.canShare && navigator.canShare({ files:[file] })){
+        try{ await navigator.share({ files:[file], title:subject, text:subject }); close(); }
+        catch(e){
+          if(e && e.name === 'AbortError') say('');
+          else if(e && e.name === 'NotAllowedError') say('PDF prêt — touche encore une fois le bouton.');
+          else say('Partage impossible : ' + (e.message || e), true);
+        }
+        return;
+      }
+      /* Ordinateur : on télécharge le PDF puis on ouvre le mail */
+      var url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = fname; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
+      var body = 'Bonjour,\n\nVeuillez trouver ci-joint ' + label.toLowerCase() + '.\n\nCordialement,\nLILI';
+      window.location.href = 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+      say('✓ PDF téléchargé (' + fname + ') — joins-le au mail qui vient de s’ouvrir.');
+    };
+  }
+
+  window.print = function(){
+    var area = document.getElementById('printArea');
+    var html = area ? area.innerHTML : '';
+    if(!html || !/Ticket Caisse|FACTURE/.test(html)){ return nativePrint(); }
+    showDialog(html);
   };
 })();
+</script>
 </script>
 </body>
 </html>
