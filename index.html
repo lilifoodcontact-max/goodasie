@@ -4212,7 +4212,46 @@ function tHtml(c,no){
    +line3('TOTAL HT',eur(c.ht))+line3('TVA ('+(rate*100).toFixed(2).replace('.',',')+' %)',eur(c.tva))+line3('TOTAL TTC',eur(c.ttc),true)
    +'<div style="text-align:center;margin-top:10px;">Merci de votre visite</div></div>';
 }
-function tView(){
+async function ticketPdf(c,no){
+  try{
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',()=>window.jspdf);
+    try{await document.fonts.load('26px "IBM Plex Mono"');await document.fonts.load('bold 26px "IBM Plex Mono"');}catch(e){}
+    const fam='"IBM Plex Mono", Courier, monospace',W=800,P=40,LH=36,IW=W-2*P,FS=26;
+    const F=n=>eur(n).replace(/[\u202f\u00a0]/g,' ');
+    const m=document.createElement('canvas').getContext('2d');
+    const wrapT=(t,b,w)=>{m.font=(b?'bold ':'')+FS+'px '+fam;const out=[];let cur='';
+      String(t).split(' ').forEach(word=>{const s=cur?cur+' '+word:word;if(m.measureText(s).width>w&&cur){out.push(cur);cur=word;}else cur=s;});
+      out.push(cur);return out;};
+    const h=tk.header,ops=[];
+    const C=(t,b)=>wrapT(t,b,IW).forEach(s=>ops.push({k:'c',t:s,b}));
+    const L=(t,b)=>wrapT(t,b,IW).forEach(s=>ops.push({k:'l',t:s,b}));
+    const LR=(a,r,b)=>ops.push({k:'lr',a,r,b});
+    const HR=()=>ops.push({k:'hr'}),SP=()=>ops.push({k:'sp'});
+    C('Ticket Caisse',true);SP();C(h.name,true);C(h.line1);C(h.line2);C(h.siret);SP();
+    L('Date : '+new Date().toLocaleDateString('fr-FR'));L('N° Ticket : '+no);HR();
+    c.rows.forEach(r=>{L(r.name);LR('  ×'+r.q+' @ '+F(r.price),F(r.tot));});
+    HR();LR('TOTAL HT',F(c.ht));LR('TVA ('+(rate*100).toFixed(2).replace('.',',')+' %)',F(c.tva));LR('TOTAL TTC',F(c.ttc),true);
+    SP();C('Merci de votre visite');
+    const hOf=o=>o.k==='sp'?LH*0.6:(o.k==='hr'?LH*0.7:LH);
+    let H=2*P;ops.forEach(o=>H+=hOf(o));H=Math.max(H,820);
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);g.fillStyle='#000';
+    let y=P;
+    ops.forEach(o=>{
+      g.font=(o.b?'bold ':'')+FS+'px '+fam;g.textBaseline='alphabetic';
+      const base=y+LH*0.72;
+      if(o.k==='c'){g.textAlign='center';g.fillText(o.t,W/2,base);}
+      else if(o.k==='l'){g.textAlign='left';g.fillText(o.t,P,base);}
+      else if(o.k==='lr'){g.textAlign='left';g.fillText(o.a,P,base);g.textAlign='right';g.fillText(o.r,W-P,base);}
+      else if(o.k==='hr'){g.setLineDash([8,6]);g.lineWidth=2;g.beginPath();g.moveTo(P,y+LH*0.35);g.lineTo(W-P,y+LH*0.35);g.stroke();g.setLineDash([]);}
+      y+=hOf(o);
+    });
+    const {jsPDF}=window.jspdf,mmH=H/10;
+    const pdf=new jsPDF({unit:'mm',format:[80,mmH]});
+    pdf.addImage(cv.toDataURL('image/jpeg',0.95),'JPEG',0,0,80,mmH);
+    showShare(pdf.output('blob'),'Ticket-'+no);
+  }catch(e){alert('Impossible de créer le PDF : '+(e&&e.message?e.message:e));}
+}function tView(){
   mount(head('🧾 Ticket caisse',true)
    +'<div class="card"><div class="field-row"><span class="field-label">N° ticket</span><input class="field-input" id="tNo" inputmode="numeric" value="'+tk.next+'"></div>'
    +'<div class="field-row"><span class="field-label">Taux de TVA <span style="color:var(--muted);font-size:11px;">(réglé dans Fiscal)</span></span><span>'+(rate*100).toFixed(1)+' %</span></div></div>'
@@ -4229,7 +4268,7 @@ function tView(){
   q('#tPrint').onclick=async()=>{
     const c=tCalc();if(!c.rows.length){alert('Ajoute au moins un produit.');return;}
     const noEl=q('#tNo'),no=Number(noEl.value)||tk.next;
-    printDoc(tHtml(c,no),'@page{size:portrait;margin:6mm}','Ticket-'+no,'ticket');
+        if(mobile()){ticketPdf(c,no);}else{printDoc(tHtml(c,no),'@page{size:portrait;margin:6mm}','Ticket-'+no,'ticket');}
     tk.next=no+1;noEl.value=tk.next;await saveTk();
   };
 }
