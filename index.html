@@ -4074,6 +4074,7 @@ const safe=s=>String(s||'x').replace(/[\/\\:*?"<>|\r\n]+/g,'-').replace(/\s+/g,'
 const bytes=b=>{const s=atob(b.replace(/-/g,'+').replace(/_/g,'/'));const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u;};
 const text=b=>new TextDecoder('utf-8').decode(bytes(b));
 const loadScript=(src,test)=>new Promise((ok,ko)=>{if(test()){ok();return;}const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('Chargement impossible : '+src));document.head.appendChild(s);});
+const mobile=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&window.innerWidth<900);
 
 /* ---------- Stockage (mêmes clés qu’avant : les données sont conservées) ---------- */
 async function rd(key){
@@ -4103,31 +4104,101 @@ function mount(html){
   const x=q('#xX'),h=q('#xHome');if(x)x.onclick=closeIt;if(h)h.onclick=menuView;
 }
 function closeIt(){if(back&&back.parentNode)back.parentNode.removeChild(back);back=null;}
-function printDoc(html,css){
+
+/* ---------- Impression (ordinateur) / PDF à partager (téléphone) ---------- */
+function showShare(blob,name){
+  const file=new File([blob],name+'.pdf',{type:'application/pdf'});
+  const url=URL.createObjectURL(blob);
+  const sb=document.createElement('div');sb.className='backdrop';
+  sb.innerHTML='<div class="sheet"><div class="sheet-head"><h2>PDF prêt</h2><button class="icon-btn" data-x>✕</button></div>'
+    +'<div class="tax-note" style="padding:0 2px 12px;">'+esc(name)+'.pdf</div>'
+    +'<button class="btn btn-primary" data-s style="margin-top:0;">📤 Envoyer / Partager</button>'
+    +'<a class="btn btn-ghost" href="'+url+'" download="'+esc(name)+'.pdf" style="width:100%;margin-top:10px;text-decoration:none;">⬇️ Télécharger</a></div>';
+  document.body.appendChild(sb);
+  const close=()=>{if(sb.parentNode)sb.parentNode.removeChild(sb);setTimeout(()=>URL.revokeObjectURL(url),60000);};
+  sb.querySelector('[data-x]').onclick=close;
+  sb.addEventListener('click',e=>{if(e.target===sb)close();});
+  sb.querySelector('[data-s]').onclick=()=>{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      navigator.share({files:[file],title:name}).catch(e=>{if(e&&e.name!=='AbortError')alert('Partage impossible : '+e.message);});
+    }else alert('Le partage n’est pas disponible ici. Utilise « Télécharger ».');
+  };
+}
+async function sharePdf(html,name,kind){
+  const wait=document.createElement('div');wait.className='backdrop';wait.style.alignItems='center';
+  wait.innerHTML='<div class="card" style="padding:20px 24px;display:flex;align-items:center;gap:10px;"><span class="spinner"></span><span style="font-size:13.5px;">Création du PDF…</span></div>';
+  document.body.appendChild(wait);
+  const unwait=()=>{if(wait.parentNode)wait.parentNode.removeChild(wait);};
+  try{
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',()=>window.html2canvas);
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',()=>window.jspdf);
+    const host=document.createElement('div');
+    host.style.cssText='position:absolute;left:-10000px;top:0;background:#fff;width:'+(kind==='ticket'?'330px':'700px')+';padding:'+(kind==='ticket'?'8px':'0')+';';
+    host.innerHTML=html;document.body.appendChild(host);
+    if(document.fonts&&document.fonts.ready)await document.fonts.ready;
+    const cv=await html2canvas(host,{scale:2,backgroundColor:'#ffffff'});
+    document.body.removeChild(host);
+    const {jsPDF}=window.jspdf,img=cv.toDataURL('image/jpeg',0.92);let pdf;
+    if(kind==='ticket'){
+      const w=80,h=Math.max(60,cv.height/cv.width*w);
+      pdf=new jsPDF({unit:'mm',format:[w,h]});pdf.addImage(img,'JPEG',0,0,w,cv.height/cv.width*w);
+    }else{
+      const m=12;let w=210-2*m,h=cv.height/cv.width*w;
+      if(h>297-2*m){h=297-2*m;w=cv.width/cv.height*h;}
+      pdf=new jsPDF({unit:'mm',format:'a4'});pdf.addImage(img,'JPEG',m,m,w,h);
+    }
+    unwait();showShare(pdf.output('blob'),name);
+  }catch(e){unwait();alert('Impossible de créer le PDF : '+(e&&e.message?e.message:e));}
+}
+function printDoc(html,css,name,kind){
+  if(mobile()){sharePdf(html,name,kind);return;}
   const st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
   const done=()=>{if(st.parentNode)st.parentNode.removeChild(st);window.removeEventListener('afterprint',done);};
   window.addEventListener('afterprint',done);
   document.getElementById('printArea').innerHTML=html;
   window.print();
 }
+const btnLabel=()=>mobile()?'📤 Envoyer (PDF)':'🖨️ Imprimer / PDF';
+
 const line3=(a,b,bold)=>'<div style="display:flex;justify-content:space-between;gap:6px;'+(bold?'font-weight:700;font-size:13px;':'')+'"><span>'+a+'</span><span>'+b+'</span></div>';
 const totalsBox=c=>'<div class="receipt-line"><span>Total HT</span><span>'+eur(c.ht)+'</span></div><div class="receipt-line muted"><span>TVA ('+(rate*100).toFixed(1)+' %)</span><span>'+eur(c.tva)+'</span></div><hr class="receipt-divider"><div class="receipt-line receipt-total"><span>Total TTC</span><span class="val pos">'+eur(c.ttc)+'</span></div>';
-const productSelect=(l,i)=>'<select class="field-select" data-sel="'+i+'" style="flex:1;min-width:0;"><option value="">— Produit —</option>'+tk.menu.map(m=>'<option value="'+m.id+'" '+(m.id===l.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select>';
+const productSelect=(l,i)=>'<select class="field-select" data-sel="'+i+'" style="flex:1;min-width:0;"><option value="">— Produit —</option>'+tk.menu.map(m=>'<option value="'+m.id+'" '+(m.id===l.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'<option value="__c">✏️ Produit manuel…</option></select>';
+
+/* Produit d’une ligne : de la liste, ou saisi à la main (nom + prix TTC) */
+function prod(l){
+  if(l.id==='__c'){
+    const p=num(l.price),n=(l.name||'').trim();
+    if(!p&&!n)return null;
+    return{name:n||'Divers',price:p};
+  }
+  return tk.menu.find(x=>x.id===l.id)||null;
+}
 
 /* Lignes produit partagées par le ticket et la facture */
 function bindLines(lines,redraw,onTotals){
-  qa('[data-sel]').forEach(el=>el.onchange=()=>{const i=Number(el.dataset.sel);lines[i].id=el.value;if(el.value&&i===lines.length-1)lines.push({id:'',q:''});redraw();});
+  qa('[data-sel]').forEach(el=>el.onchange=()=>{const i=Number(el.dataset.sel);lines[i].id=el.value;if(el.value==='__c'){lines[i].name='';lines[i].price='';}if(el.value&&i===lines.length-1)lines.push({id:'',q:''});redraw();});
   qa('[data-q]').forEach(el=>el.oninput=()=>{el.value=el.value.replace(',','.');lines[Number(el.dataset.q)].q=el.value;onTotals();});
+  qa('[data-cn]').forEach(el=>el.oninput=()=>{lines[Number(el.dataset.cn)].name=el.value;onTotals();});
+  qa('[data-cp]').forEach(el=>el.oninput=()=>{el.value=el.value.replace(',','.');lines[Number(el.dataset.cp)].price=el.value;onTotals();});
   qa('[data-del]').forEach(el=>el.onclick=()=>{lines.splice(Number(el.dataset.del),1);if(!lines.length||lines[lines.length-1].id)lines.push({id:'',q:''});redraw();});
+  qa('[data-addc]').forEach(el=>el.onclick=()=>{
+    const c={id:'__c',q:'',name:'',price:''};
+    if(lines.length&&!lines[lines.length-1].id)lines.splice(lines.length-1,0,c);else lines.push(c);
+    if(lines[lines.length-1].id)lines.push({id:'',q:''});
+    redraw();
+  });
 }
-const linesHtml=lines=>lines.map((l,i)=>'<div class="field-row" style="gap:6px;">'+productSelect(l,i)+'<input class="field-input" style="width:52px;" inputmode="decimal" data-q="'+i+'" value="'+l.q+'" placeholder="1"><button class="emp-remove" data-del="'+i+'">×</button></div>').join('');
+const linesHtml=lines=>lines.map((l,i)=>l.id==='__c'
+  ?'<div class="field-row" style="gap:6px;flex-wrap:wrap;"><input class="text-input" style="flex:1;min-width:110px;" data-cn="'+i+'" value="'+esc(l.name||'')+'" placeholder="Nom du produit"><input class="field-input" style="width:76px;" inputmode="decimal" data-cp="'+i+'" value="'+(l.price==null?'':esc(l.price))+'" placeholder="Prix TTC"><input class="field-input" style="width:46px;" inputmode="decimal" data-q="'+i+'" value="'+l.q+'" placeholder="1"><button class="emp-remove" data-del="'+i+'">×</button></div>'
+  :'<div class="field-row" style="gap:6px;">'+productSelect(l,i)+'<input class="field-input" style="width:52px;" inputmode="decimal" data-q="'+i+'" value="'+l.q+'" placeholder="1"><button class="emp-remove" data-del="'+i+'">×</button></div>').join('');
+const addCustomBtn='<button class="btn btn-ghost btn-sm" data-addc style="width:100%;margin-top:8px;">✏️ Produit hors liste (nom + prix à saisir)</button>';
 
 /* =====================================================================
    1. TICKET CAISSE
    ===================================================================== */
 function tCalc(){
   let ttc=0;const rows=[];
-  tl.forEach(l=>{const m=tk.menu.find(x=>x.id===l.id);if(!m)return;const qt=(l.q===''||l.q==null)?1:(Number(l.q)||0);rows.push({name:m.name,q:qt,price:m.price,tot:qt*m.price});ttc+=qt*m.price;});
+  tl.forEach(l=>{const m=prod(l);if(!m)return;const qt=(l.q===''||l.q==null)?1:(Number(l.q)||0);rows.push({name:m.name,q:qt,price:m.price,tot:qt*m.price});ttc+=qt*m.price;});
   ttc=r2(ttc);const ht=r2(ttc/(1+rate));
   return{rows,ttc,ht,tva:r2(ttc-ht)};
 }
@@ -4145,9 +4216,9 @@ function tView(){
   mount(head('🧾 Ticket caisse',true)
    +'<div class="card"><div class="field-row"><span class="field-label">N° ticket</span><input class="field-input" id="tNo" inputmode="numeric" value="'+tk.next+'"></div>'
    +'<div class="field-row"><span class="field-label">Taux de TVA <span style="color:var(--muted);font-size:11px;">(réglé dans Fiscal)</span></span><span>'+(rate*100).toFixed(1)+' %</span></div></div>'
-   +'<div class="section-title">Produits</div><div class="card">'+linesHtml(tl)+'</div>'
+   +'<div class="section-title">Produits</div><div class="card">'+linesHtml(tl)+'</div>'+addCustomBtn
    +'<div class="receipt" id="tTot" style="margin-top:16px;"></div>'
-   +'<button class="btn btn-primary" id="tPrint" style="margin-top:0;">🖨️ Imprimer / PDF</button>'
+   +'<button class="btn btn-primary" id="tPrint" style="margin-top:0;">'+btnLabel()+'</button>'
    +'<button class="btn btn-ghost" id="tNew" style="width:100%;margin-top:10px;">Nouveau ticket (vider)</button>'
    +'<button class="btn btn-ghost" id="tMenu" style="width:100%;margin-top:10px;">⚙️ Produits & en-tête</button>'
    +'<div class="tax-note">Prix considérés TTC ; HT et TVA sont déduits du total.</div>');
@@ -4158,7 +4229,7 @@ function tView(){
   q('#tPrint').onclick=async()=>{
     const c=tCalc();if(!c.rows.length){alert('Ajoute au moins un produit.');return;}
     const noEl=q('#tNo'),no=Number(noEl.value)||tk.next;
-    printDoc(tHtml(c,no),'@page{size:portrait;margin:6mm}');
+    printDoc(tHtml(c,no),'@page{size:portrait;margin:6mm}','Ticket-'+no,'ticket');
     tk.next=no+1;noEl.value=tk.next;await saveTk();
   };
 }
@@ -4187,7 +4258,7 @@ function newInv(){
 }
 function fCalc(){
   const rows=[];let ht=0;
-  inv.lines.forEach(l=>{const m=tk.menu.find(x=>x.id===l.id);if(!m)return;const qt=(l.q===''||l.q==null)?1:(Number(l.q)||0);const t=r2(qt*m.price/(1+rate));ht+=t;rows.push({name:m.name,q:qt,pu:r2(m.price/(1+rate)),ht:t});});
+  inv.lines.forEach(l=>{const m=prod(l);if(!m)return;const qt=(l.q===''||l.q==null)?1:(Number(l.q)||0);const t=r2(qt*m.price/(1+rate));ht+=t;rows.push({name:m.name,q:qt,pu:r2(m.price/(1+rate)),ht:t});});
   ht=r2(ht);const tva=r2(ht*rate);
   return{rows,ht,tva,ttc:r2(ht+tva)};
 }
@@ -4214,9 +4285,9 @@ function fView(){
    +'<div class="card">'+F('N° facture','no',inv.no)+F('Date','date',inv.date,'type="date"')+F('Délai de paiement (jours)','days',inv.days,'inputmode="numeric"')
    +'<div class="field-row"><span class="field-label">Mode de paiement</span><select class="field-select" style="max-width:200px;" data-k="pay">'+['Virement','Carte bancaire','Espèces','Chèque'].map(p=>'<option '+(p===inv.pay?'selected':'')+'>'+p+'</option>').join('')+'</select></div></div>'
    +'<div class="section-title">Client</div><div class="card">'+F('Nom / société','cust.name',inv.cust.name)+F('Adresse','cust.addr',inv.cust.addr)+F('SIREN (si société)','cust.siren',inv.cust.siren)+'</div>'
-   +'<div class="section-title">Produits</div><div class="card">'+linesHtml(inv.lines)+'</div>'
+   +'<div class="section-title">Produits</div><div class="card">'+linesHtml(inv.lines)+'</div>'+addCustomBtn
    +'<div class="receipt" id="fTot" style="margin-top:16px;"></div>'
-   +'<button class="btn btn-primary" id="fPrint" style="margin-top:0;">🖨️ Imprimer / PDF</button>'
+   +'<button class="btn btn-primary" id="fPrint" style="margin-top:0;">'+btnLabel()+'</button>'
    +'<button class="btn btn-ghost" id="fNew" style="width:100%;margin-top:10px;">Nouvelle facture (vider)</button>'
    +'<button class="btn btn-ghost" id="fSeller" style="width:100%;margin-top:10px;">⚙️ Mon entreprise (TVA, mentions)</button>');
   const totals=()=>{q('#fTot').innerHTML=totalsBox(fCalc());};totals();
@@ -4226,9 +4297,9 @@ function fView(){
   q('#fSeller').onclick=fSellerView;
   q('#fPrint').onclick=async()=>{
     const c=fCalc();if(!c.rows.length){alert('Ajoute au moins un produit.');return;}
-    if(!inv.cust.name.trim()&&!confirm('Aucun nom de client. Imprimer quand même ?'))return;
-    if(!fc.seller.tva&&!confirm('Ton n° de TVA intracommunautaire n’est pas renseigné (⚙️ Mon entreprise). Imprimer quand même ?'))return;
-    printDoc(fHtml(c),'@page{size:A4 portrait;margin:12mm}');
+    if(!inv.cust.name.trim()&&!confirm('Aucun nom de client. Continuer quand même ?'))return;
+    if(!fc.seller.tva&&!confirm('Ton n° de TVA intracommunautaire n’est pas renseigné (⚙️ Mon entreprise). Continuer quand même ?'))return;
+    printDoc(fHtml(c),'@page{size:A4 portrait;margin:12mm}','Facture-'+safe(inv.no),'a4');
     const m=/(\d+)\s*$/.exec(inv.no);if(m)fc.next=parseInt(m[1],10)+1;
     await saveFc();newInv();fView();
   };
@@ -4352,7 +4423,7 @@ function gView(){
    ===================================================================== */
 function menuView(){
   const card=(id,ic,t,sub)=>'<div class="tap-card" data-go="'+id+'"><div class="tc-left"><div class="tc-icon" style="background:var(--teal-dim);">'+ic+'</div><div><div class="tc-title">'+t+'</div><div class="tc-sub">'+sub+'</div></div></div><span class="chev">›</span></div>';
-  mount(head('🧰 Outils')+'<div class="card">'+card('t','🧾','Ticket caisse','Ticket client à imprimer')+card('f','📄','Facture','Facture avec mentions légales')+card('g','📧','Factures Gmail','Télécharger les factures reçues par email')+'</div>');
+  mount(head('🧰 Outils')+'<div class="card">'+card('t','🧾','Ticket caisse','Ticket client à imprimer ou envoyer en PDF')+card('f','📄','Facture','Facture avec mentions légales')+card('g','📧','Factures Gmail','Télécharger les factures reçues par email')+'</div>');
   qa('[data-go]').forEach(el=>el.onclick=async()=>{
     const k=el.dataset.go;
     if(k!=='g'){try{await loadAll();}catch(e){alert('Impossible de charger : '+e.message);return;}}
@@ -4367,6 +4438,7 @@ fab.addEventListener('click',menuView);
 document.body.appendChild(fab);
 setInterval(()=>{fab.style.display=(document.querySelector('.tabbar-inner')&&!document.querySelector('.backdrop'))?'block':'none';},700);
 })();
+</script>
 </script><script>
 /* ===== ACCÉLÉRATEUR : cache des lectures + préchargement de l'année ===== */
 (function(){
