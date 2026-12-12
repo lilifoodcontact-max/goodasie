@@ -182,13 +182,17 @@
   root.innerHTML = `
 <style>
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  #fab { position: fixed; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 88px); width: 52px; height: 52px;
+  #fab { position: fixed; right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 130px); width: 52px; height: 52px;
     border-radius: 50%; border: none; background: #2c4a5e; color: #fff; font-size: 24px; cursor: pointer;
     box-shadow: 0 4px 14px rgba(0,0,0,.25); z-index: 2147483000; }
-  #panel { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 148px);
-    width: min(420px, calc(100vw - 24px)); height: min(70vh, 560px); background: #fff; color: #1d2b36;
+  #panel { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 192px);
+    width: min(420px, calc(100vw - 24px)); height: min(560px, calc(100vh - 230px)); background: #fff; color: #1d2b36;
     border-radius: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.3); display: flex; flex-direction: column;
     overflow: hidden; z-index: 2147483000; }
+  @media screen and (min-width: 900px) {
+    #fab { right: 28px; bottom: 84px; }
+    #panel { right: 28px; bottom: 148px; height: min(560px, calc(100vh - 190px)); }
+  }
   #panel[hidden] { display: none; }
   #head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;
     background: #2c4a5e; color: #fff; font-weight: 600; font-size: 15px; }
