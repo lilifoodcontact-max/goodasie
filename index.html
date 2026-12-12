@@ -1040,7 +1040,7 @@
   }
 
   async function startInvoiceScanFlow(){
-        const photo = await captureInvoicePages();
+    const photo = await captureInvoicePages();
     if(!photo){ showToast('Aucune photo — rien enregistré'); return; }
     const hideLoading = showLoadingOverlay('Lecture de la facture par l\u2019IA…');
     let result;
