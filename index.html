@@ -3913,7 +3913,61 @@
     const cfe = document.getElementById('fxCfe');
     if(cfe) cfe.addEventListener('change', ()=>{ state.settings.tax.cfeAnnuelle = fxNum(cfe.value); redo(); });
   }  /* ================= LILIFOOD — Scan facture : la TVA lue est enregistrée avec la facture ================= */
-  async function startInvoiceScanFlow(){
+    function askMorePages(pages){
+    return new Promise(function(resolve){
+      var back = document.createElement('div');
+      back.className = 'backdrop';
+      back.innerHTML = '<div class="sheet"><div class="sheet-head"><h2>Facture — ' + pages.length + ' photo' + (pages.length > 1 ? 's' : '') + '</h2><button class="icon-btn" data-x>✕</button></div>'
+        + '<div style="display:flex;gap:8px;margin-bottom:12px;overflow-x:auto;">'
+        + pages.map(function(p){ return '<img src="' + p + '" class="photo-thumb" style="width:90px;height:110px;max-height:none;object-fit:cover;margin:0;flex-shrink:0;">'; }).join('')
+        + '</div>'
+        + '<div class="tax-note" style="padding:0 2px 10px;">La facture a une autre page, ou la photo est incomplète ? Ajoute-la : les photos seront lues ensemble.</div>'
+        + '<button class="btn btn-primary" data-done style="margin-top:0;">✓ Terminer — lire la facture</button>'
+        + '<button class="btn btn-ghost" data-add style="width:100%;margin-top:10px;">＋ Ajouter une autre page</button></div>';
+      document.body.appendChild(back);
+      function end(v){ if(back.parentNode) back.parentNode.removeChild(back); resolve(v); }
+      back.querySelector('[data-x]').onclick = function(){ end('cancel'); };
+      back.querySelector('[data-done]').onclick = function(){ end('done'); };
+      back.querySelector('[data-add]').onclick = function(){ end('add'); };
+    });
+  }
+
+  async function stitchPages(pages){
+    var imgs = await Promise.all(pages.map(function(src){
+      return new Promise(function(ok, ko){
+        var im = new Image();
+        im.onload = function(){ ok(im); };
+        im.onerror = function(){ ko(new Error('Image illisible')); };
+        im.src = src;
+      });
+    }));
+    var gap = 8;
+    var h = Math.max.apply(null, imgs.map(function(i){ return i.height; }));
+    var w = imgs.reduce(function(s, i){ return s + i.width; }, 0) + gap * (imgs.length - 1);
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var g = c.getContext('2d');
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, w, h);
+    var x = 0;
+    imgs.forEach(function(i){ g.drawImage(i, x, 0); x += i.width + gap; });
+    return c.toDataURL('image/jpeg', 0.7);
+  }
+
+  async function captureInvoicePages(){
+    var pages = [];
+    while(true){
+      var p = await capturePhoto();
+      if(p) pages.push(p);
+      if(!pages.length) return null;
+      if(pages.length >= 3) break;
+      var act = await askMorePages(pages);
+      if(act === 'add') continue;
+      if(act === 'done') break;
+      return null;
+    }
+    return pages.length === 1 ? pages[0] : await stitchPages(pages);
+  }async function startInvoiceScanFlow(){
     const photo = await capturePhoto();
     if(!photo){ showToast('Aucune photo — rien enregistré'); return; }
     const hide = showLoadingOverlay('Lecture de la facture par l’IA…');
