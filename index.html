@@ -3968,7 +3968,7 @@
     }
     return pages.length === 1 ? pages[0] : await stitchPages(pages);
   }async function startInvoiceScanFlow(){
-    const photo = await capturePhoto();
+    const photo = await captureInvoicePages();
     if(!photo){ showToast('Aucune photo — rien enregistré'); return; }
     const hide = showLoadingOverlay('Lecture de la facture par l’IA…');
     let r;
